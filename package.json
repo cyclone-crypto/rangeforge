@@ -1,0 +1,1 @@
+{"name":"rangeforge","version":"1.0.0","type":"module","description":"Solana LP range planner: CoinGecko pool data, volatility-sized ranges, fee vs impermanent-loss backtest","scripts":{"start":"node server.js"},"engines":{"node":">=18"}}
