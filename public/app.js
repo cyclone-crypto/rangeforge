@@ -3,6 +3,7 @@ const GT=location.hostname.endsWith('github.io')?'https://api.geckoterminal.com/
 const RPC=location.hostname.endsWith('github.io')?'https://api.mainnet-beta.solana.com':'/rpc';
 const fmt$=v=>{const a=Math.abs(v);const s=v<0?'-$':'$';if(a>=1e9)return s+(a/1e9).toFixed(2)+'B';if(a>=1e6)return s+(a/1e6).toFixed(2)+'M';if(a>=1e3)return s+(a/1e3).toFixed(1)+'k';return s+a.toFixed(2)};
 const fmtP=v=>v>=1?'$'+v.toFixed(4):'$'+v.toPrecision(4);
+const fmtAmt=v=>{const a=Math.abs(v);if(a>=1e9)return (v/1e9).toFixed(2)+'B';if(a>=1e6)return (v/1e6).toFixed(2)+'M';if(a>=1e3)return Math.round(v).toLocaleString('en-US');return v.toPrecision(4)};
 const pct=(v,d=2)=>(v*100).toFixed(d)+'%';
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 async function getJSON(u){const r=await fetch(u,{headers:{accept:'application/json'}});if(!r.ok)throw new Error('HTTP '+r.status+' '+u);return r.json()}
@@ -94,7 +95,7 @@ async function plan(){
       <div class="card"><h3>Suggested range (${w==='auto'?'auto 1σ':'manual'} · ${days}d horizon)</h3>
         <div class="big">${fmtP(Pa)} – ${fmtP(Pb)}</div>
         <p class="muted">±${pct(half,1)} in log terms · 7d realized volatility ${pct(sigmaAnn,0)} annualized (hourly closes, n=${closes.length})</p>
-        <p>Deposit split at entry: <b>${entry.x>=1000?Math.round(entry.x).toLocaleString('en-US'):entry.x.toPrecision(4)} base</b> + <b>${fmt$(entry.y)} quote</b> · concentration <b>${conc.toFixed(2)}×</b> vs full-range</p>
+        <p>Deposit split at entry: <b>${fmtAmt(entry.x)} base</b> + <b>${fmt$(entry.y)} quote</b> · concentration <b>${conc.toFixed(2)}×</b> vs full-range</p>
         <p class="muted">Outside the range the position is 100% one asset and earns zero fees.</p></div>
       <div class="card"><h3>Fee estimate — assumptions attached</h3>
         <div class="big">${fmt$(feeDay)}<span class="muted" style="font-size:18px">/day</span></div>
