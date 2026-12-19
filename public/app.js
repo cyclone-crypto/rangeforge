@@ -22,22 +22,22 @@ function liquidityForCapital(V,P,Pa,Pb){
   // V = L * (2sqrt(P) - sqrt(Pa) - P/sqrt(Pb)) at entry price P inside range
   return V/(2*Math.sqrt(P)-Math.sqrt(Pa)-P/Math.sqrt(Pb));
 }
-function stdev(a){const m=a.reduce((s,x)=>s+x,0)/a.length;return Math.sqrt(a.reduce((s,x)=>s+(x-m)**2,0)/(a.length-1))}
+function stdev(a){if(a.length<2)return 0;const m=a.reduce((s,x)=>s+x,0)/a.length;return Math.sqrt(a.reduce((s,x)=>s+(x-m)**2,0)/(a.length-1))}
 
 let lastMemo='';
 async function plan(){
   const mint=$('mint').value.trim();
-  const capital=Math.max(10,parseFloat($('capital').value)||1000);
+  const capIn=parseFloat($('capital').value);const capital=Number.isFinite(capIn)?Math.max(10,capIn):1000;
   const fee=parseFloat($('fee').value), days=parseInt($('days').value);
   const out=$('out');
   if(!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(mint)){out.innerHTML='<p class="err">Paste a valid Solana mint address first.</p>';return}
   out.innerHTML='<p class="muted">Fetching CoinGecko pools, 7-day OHLCV and Solana RPC…</p>';
   try{
     const poolsRes=await getJSON(`${GT}/networks/solana/tokens/${mint}/pools?page=1`);
-    let pools=(poolsRes.data||[]).map(p=>({addr:p.attributes.address,name:p.attributes.name,dex:p.relationships.dex.data.id,
-      reserve:parseFloat(p.attributes.reserve_in_usd)||0,vol24:parseFloat(p.attributes.volume_usd.h24)||0,
-      price:parseFloat(p.attributes.base_token_price_usd)||0,chg24:parseFloat(p.attributes.price_change_percentage.h24)||0}))
-      .filter(p=>p.price>0&&p.vol24>0).sort((a,b)=>b.vol24-a.vol24);
+    let pools=(poolsRes.data||[]).map(p=>({addr:p.attributes?.address,name:p.attributes?.name||'pool',dex:p.relationships?.dex?.data?.id||'unknown',
+      reserve:parseFloat(p.attributes?.reserve_in_usd)||0,vol24:parseFloat(p.attributes?.volume_usd?.h24)||0,
+      price:parseFloat(p.attributes?.base_token_price_usd)||0,chg24:parseFloat(p.attributes?.price_change_percentage?.h24)||0}))
+      .filter(p=>p.addr&&p.price>0&&p.vol24>0).sort((a,b)=>b.vol24-a.vol24);
     if(!pools.length)throw new Error('No traded pools found for this mint on CoinGecko.');
     const pool=pools[0];
     const [ohlcvRes,slot,acct]=await Promise.all([
@@ -45,13 +45,15 @@ async function plan(){
       rpc('getSlot',[]).catch(()=>null),
       rpc('getAccountInfo',[pool.addr,{encoding:'base64'}]).catch(()=>null)
     ]);
-    const candles=ohlcvRes.data.attributes.ohlcv_list.slice().reverse(); // oldest first [ts,o,h,l,c,vol]
+    const candles=(ohlcvRes.data?.attributes?.ohlcv_list||[]).slice().reverse()
+      .filter(c=>Number.isFinite(c[4])&&c[4]>0); // oldest first [ts,o,h,l,c,vol], valid closes only
+    if(candles.length<2)throw new Error('Not enough price history for this pool yet (need at least 2 hourly candles).');
     const closes=candles.map(c=>c[4]);
     const rets=[];for(let i=1;i<closes.length;i++)rets.push(Math.log(closes[i]/closes[i-1]));
     const sigmaH=stdev(rets), sigmaAnn=sigmaH*Math.sqrt(24*365);
     const P=pool.price;
     let half; const w=$('width').value;
-    if(w==='auto'){half=Math.min(0.9,sigmaH*Math.sqrt(24*days))}else half=parseFloat(w);
+    if(w==='auto'){half=Math.max(0.001,Math.min(0.9,(Number.isFinite(sigmaH)?sigmaH:0)*Math.sqrt(24*days)))}else half=parseFloat(w); // floor: flat/stable pools must not give a zero-width range (division by zero)
     const Pa=P*Math.exp(-half), Pb=P*Math.exp(half);
     const L=liquidityForCapital(capital,P,Pa,Pb);
     const entry=amounts(L,P,Pa,Pb);
@@ -65,7 +67,7 @@ async function plan(){
     const Lpool0=pool.reserve>0?liquidityForCapital(pool.reserve,P0,Pa0,Pb0):0;
     const share0=L0/(L0+Lpool0);
     let fees=0,inRange=0;
-    for(const c of candles){const pc=c[4];if(pc>=Pa0&&pc<=Pb0){inRange++;fees+=c[5]*fee*share0}}
+    for(const c of candles){const pc=c[4];if(pc>=Pa0&&pc<=Pb0){inRange++;fees+=(Number.isFinite(c[5])?c[5]:0)*fee*share0}}
     const Pend=closes[closes.length-1];
     const lpEnd=valueAt(L0,Pend,Pa0,Pb0), hodlEnd=e0.x*Pend+e0.y;
     const il=lpEnd/hodlEnd-1, net=lpEnd+fees, netVsHodl=net/hodlEnd-1;
@@ -91,7 +93,7 @@ async function plan(){
         <div class="big">${fmtP(P)}</div>
         <p class="muted">24h volume ${fmt$(pool.vol24)} · reserve ${fmt$(pool.reserve)} · turnover ${turnover.toFixed(2)}×/day · 24h ${pool.chg24>=0?'+':''}${pool.chg24.toFixed(2)}%</p>
         ${inflated?'<p class="warn">⚠ Reserve is ≫100× daily volume — likely inflated/spoofed. Pools are ranked by traded volume, never by reserve.</p>':''}
-        <p class="mono">pool ${pool.addr}<br>Solana slot ${slot??'unavailable'} · pool account ${acct&&acct.value?'verified on mainnet ('+acct.value.owner.slice(0,8)+'… owner)':'not verified'}</p></div>
+        <p class="mono">pool ${esc(pool.addr)}<br>Solana slot ${slot??'unavailable'} · pool account ${acct&&acct.value&&acct.value.owner?'verified on mainnet ('+esc(String(acct.value.owner).slice(0,8))+'… owner)':'not verified'}</p></div>
       <div class="card"><h3>Suggested range (${w==='auto'?'auto 1σ':'manual'} · ${days}d horizon)</h3>
         <div class="big">${fmtP(Pa)} – ${fmtP(Pb)}</div>
         <p class="muted">±${pct(half,1)} in log terms · 7d realized volatility ${pct(sigmaAnn,0)} annualized (hourly closes, n=${closes.length})</p>
@@ -129,7 +131,7 @@ async function plan(){
       <tr><td>Pool account + slot</td><td>Solana mainnet RPC getAccountInfo / getSlot</td></tr>
       <tr><td>Range, IL, fees, backtest</td><td>Computed in your browser from the above — formulas in README</td></tr></table></div>`;
     drawChart(closes,Pa,Pb);
-    $('copyMemo').onclick=async()=>{await navigator.clipboard.writeText(lastMemo);$('copied').textContent='Copied.'};
+    $('copyMemo').onclick=async()=>{try{await navigator.clipboard.writeText(lastMemo);$('copied').textContent='Copied.'}catch{$('copied').textContent='Copy failed — clipboard unavailable in this browser.'}};
   }catch(e){out.innerHTML='<p class="err">'+esc(e.message)+'</p>'}
 }
 function drawChart(closes,Pa,Pb){
