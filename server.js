@@ -14,17 +14,23 @@ http.createServer(async(req,res)=>{
     const url=new URL(req.url,'http://x');
     if(url.pathname.startsWith('/api/')){
       const path=url.pathname.slice(5);
+      // Allowlist only the two endpoint shapes the app uses, so the proxy
+      // (and a configured Pro key) cannot be driven to other API paths.
+      if(!/^networks\/[a-z0-9_-]+\/(tokens|pools)\/[A-Za-z0-9]+\/(pools|ohlcv\/hour)$/.test(path)){
+        res.writeHead(404,{'content-type':'application/json'});res.end(JSON.stringify({error:'not found'}));return;
+      }
       const target=KEY?`https://pro-api.coingecko.com/api/v3/onchain/${path}${url.search}`
                       :`https://api.geckoterminal.com/api/v2/${path}${url.search}`;
       const r=await fetch(target,{headers:KEY?{'x-cg-pro-api-key':KEY,accept:'application/json'}:{accept:'application/json'}});
       res.writeHead(r.status,{'content-type':'application/json'});res.end(await r.text());return;
     }
     if(url.pathname==='/rpc'&&req.method==='POST'){
-      let body='';for await(const ch of req)body+=ch;
+      let body='';for await(const ch of req){body+=ch;if(body.length>65536){res.writeHead(413);res.end('too large');return}}
       const r=await fetch('https://api.mainnet-beta.solana.com',{method:'POST',headers:{'content-type':'application/json'},body});
       res.writeHead(r.status,{'content-type':'application/json'});res.end(await r.text());return;
     }
     const file=url.pathname==='/'?'index.html':url.pathname.slice(1);
+    if(file.split('/').some(seg=>seg.startsWith('.'))){res.writeHead(404);res.end('not found');return}
     const fp=join(PUB,file);
     if(fp!==PUB&&!fp.startsWith(PUB+'/')){res.writeHead(404);res.end('not found');return}
     try{const body=await readFile(fp);
